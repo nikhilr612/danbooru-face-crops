@@ -28,7 +28,7 @@ def test_raster_even_odd():
 def derived(root):
     try:
         inf = layout.info(root)
-        ds = dbanifaces.load("val", fields=("layout", "fourier_code", "fourier_presence", "palette_ext", "palette", "parse"), root=root)
+        ds = dbanifaces.load("val", fields=("layout", "sketch", "fourier_code", "fourier_presence", "palette_ext", "palette", "parse"), root=root)
     except FileNotFoundError:
         pytest.skip("no derived/ in this release (v1.1.0+)")
     return inf, ds
@@ -37,7 +37,7 @@ def derived(root):
 def test_schema(derived):
     inf, ds = derived
     r = ds[0]
-    assert r["layout"].shape == (inf["schema"]["dim"],) == (652,) and r["fourier_code"].shape == (490,) and r["fourier_presence"].shape == (21,)
+    assert r["sketch"].shape == (128, 128, 3) and r["layout"].shape == (inf["schema"]["dim"],) == (652,) and r["fourier_code"].shape == (490,) and r["fourier_presence"].shape == (21,)
     assert (layout.block(r["layout"], "code", inf) == r["fourier_code"]).all()
     assert len(inf["fourier"]["slots"]) == 21 and sum(2 * (2 * s["K"] + 1) for s in inf["fourier"]["slots"]) == 490
     # palette_ext extends the released palette: regions 0-3 hold its 8 numbers per region at these columns
@@ -59,3 +59,9 @@ def test_render(derived):
     inf, ds = derived
     s = layout.render(ds[3]["layout"], inf)
     assert s.shape == (128, 128, 3) and s.dtype == np.uint8 and s.std() > 5
+
+
+def test_render_matches_stored(derived):
+    inf, ds = derived
+    r = ds[11]
+    assert (layout.render(r["layout"], inf) == r["sketch"]).all()

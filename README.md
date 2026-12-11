@@ -65,8 +65,9 @@ With `worker_count > 0`, Grain gives each worker every second (third, ...) recor
 | `palette_ext` | (N, 50) float32 | per region skin, hair, eyes, background, clothes: `[L1 a1 b1 s1 L2 a2 b2 s2 w2 area]` in OKLab; regions 0-3 at columns 0-2, 4-6, 8-9 equal the released `palette` |
 | `palette_ext_valid` | (N, 5) uint8 | region colour measured |
 | `layout` | (N, 652) float32 | everything the sketch renderer reads: the code and presence, the palette refitted without stroke pixels, shading direction / curvature / softness per region and iris, iris contour, lash band and highlight per eye, with 0/1 masks; blocks in `derived/layout_schema.json` |
+| `sketch` | (N, 128, 128, 3) uint8 | the sketch rendered from `layout` alone (`layout.render`) |
 
-`dbanifaces.layout` turns them into pictures, with numpy and scipy only: `layout.contours(code, presence, info)` gives each slot's contour, `layout.parse(code, presence, info)` paints a (128, 128) label map in the released parse's classes (its mean IoU against the released parse is about 0.96 on test), and `layout.render(row, info)` draws the (128, 128, 3) sketch from a layout row alone (`info = layout.info()` fetches the three small JSON files and the mean shapes). A generator that samples a layout row, or just the Fourier code, gets its parse map and sketch from these functions. The sketch is not stored in v1.1.0; render it from `layout`.
+`dbanifaces.layout` turns them into pictures, with numpy and scipy only: `layout.contours(code, presence, info)` gives each slot's contour, `layout.parse(code, presence, info)` paints a (128, 128) label map in the released parse's classes (its mean IoU against the released parse is about 0.96 on test), and `layout.render(row, info)` draws the (128, 128, 3) sketch from a layout row alone (`info = layout.info()` fetches the three small JSON files and the mean shapes). A generator that samples a layout row, or just the Fourier code, gets its parse map and sketch from these functions. The stored `sketch` is exactly what `layout.render` returns for each row.
 
 ## Examples
 
