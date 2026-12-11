@@ -1,6 +1,6 @@
 [project]
 name = "dbanifaces"
-version = "0.2.0"
+version = "0.3.0"
 description = "Loader and metrics for the Danbooru Face Crops 128 dataset (PyTorch and JAX + Grain)"
 readme = "README.md"
 license = "MIT"

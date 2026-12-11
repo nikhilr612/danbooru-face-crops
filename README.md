@@ -34,7 +34,7 @@ ds.subset(10_000)          # nested stratified quick-eval subset (every prefix o
 dbanifaces.reliable_tags(("high",))    # tag columns with AUC >= 0.97
 ```
 
-Without `root`, the `DBANIFACES_ROOT` environment variable is used if set (a local copy or a repo id), else the official release `dbanifaces.DEFAULT_REPO`. Given a Hub repo id, only the files for the split and fields you ask for are downloaded, then memory-mapped from the cache. The Hub release is read at a pinned tag (`dbanifaces.DEFAULT_REVISION`, currently `v1.0.0`, the release this package version was tested against), so a rerun never silently sees different data; pass `revision="main"` (or set `DBANIFACES_REVISION`) to follow the latest, or a tag or commit hash to pin another. Fields: `image`, `hull`, `parse`, `mouth_fill`, `landmarks`, `palette`, `palette_valid`, `tags`, `crop_box`, `group`, `bg_score`, `flags`, `post_id`, `rating`, `score`, `fav_count`, `created_year`, `popularity_pct`; strings and ragged data are in `meta.parquet` per split. `tags.json` gives tag names (columns are ordered by reliability), groups, AUC / precision / recall, tier and which tags are positive-only.
+Without `root`, the `DBANIFACES_ROOT` environment variable is used if set (a local copy or a repo id), else the official release `dbanifaces.DEFAULT_REPO`. Given a Hub repo id, only the files for the split and fields you ask for are downloaded, then memory-mapped from the cache. The Hub release is read at a pinned tag (`dbanifaces.DEFAULT_REVISION`, currently `v1.1.0`, the release this package version was tested against), so a rerun never silently sees different data; pass `revision="main"` (or set `DBANIFACES_REVISION`) to follow the latest, or a tag or commit hash to pin another. Fields: `image`, `hull`, `parse`, `mouth_fill`, `landmarks`, `palette`, `palette_valid`, `tags`, `crop_box`, `group`, `bg_score`, `flags`, `post_id`, `rating`, `score`, `fav_count`, `created_year`, `popularity_pct`; strings and ragged data are in `meta.parquet` per split. `tags.json` gives tag names (columns are ordered by reliability), groups, AUC / precision / recall, tier and which tags are positive-only.
 
 **PyTorch** (`dbanifaces.torch`): a `Dataset` that reads whole batches with one sorted index, and a `DataLoader` helper.
 
@@ -53,6 +53,20 @@ for batch in loader(ds, batch_size=128, seed=0, num_epochs=None, worker_count=4)
 ```
 
 With `worker_count > 0`, Grain gives each worker every second (third, ...) record and batches inside the worker, so batch contents and order differ from `worker_count=0`; the shuffle is still seeded and reproducible.
+
+### Derived fields: Fourier code, layout and sketch (release v1.1.0)
+
+`derived/{split}/` holds per-face vectors computed from the released image and parse, in the same row order, loaded by name like any other field (`dbanifaces.load("val", fields=("layout",))`):
+
+| Field | Shape | What |
+|---|---|---|
+| `fourier_code` | (N, 490) float32 | the parse as 21 closed contours (face, hair, clothes, skin slots, eyes, brows, nose, mouth), each `[Re c_-K..c_K, Im c_-K..c_K]` in pixels; slots and K in `derived/fourier_layout.json` |
+| `fourier_presence` | (N, 21) uint8 | slot present |
+| `palette_ext` | (N, 50) float32 | per region skin, hair, eyes, background, clothes: `[L1 a1 b1 s1 L2 a2 b2 s2 w2 area]` in OKLab; regions 0-3 at columns 0-2, 4-6, 8-9 equal the released `palette` |
+| `palette_ext_valid` | (N, 5) uint8 | region colour measured |
+| `layout` | (N, 652) float32 | everything the sketch renderer reads: the code and presence, the palette refitted without stroke pixels, shading direction / curvature / softness per region and iris, iris contour, lash band and highlight per eye, with 0/1 masks; blocks in `derived/layout_schema.json` |
+
+`dbanifaces.layout` turns them into pictures, with numpy and scipy only: `layout.contours(code, presence, info)` gives each slot's contour, `layout.parse(code, presence, info)` paints a (128, 128) label map in the released parse's classes (its mean IoU against the released parse is about 0.96 on test), and `layout.render(row, info)` draws the (128, 128, 3) sketch from a layout row alone (`info = layout.info()` fetches the three small JSON files and the mean shapes). A generator that samples a layout row, or just the Fourier code, gets its parse map and sketch from these functions. The sketch is not stored in v1.1.0; render it from `layout`.
 
 ## Examples
 

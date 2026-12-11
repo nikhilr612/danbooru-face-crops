@@ -6,4 +6,4 @@ you import them; `dbanifaces.metrics` is numpy and works with features from eith
 from dbanifaces.data import DEFAULT_REPO, DEFAULT_REVISION, SPLITS, Split, default_revision, default_root, load, reliable_tags, resolve, tag_info, unpack_flags
 
 __all__ = ["DEFAULT_REPO", "DEFAULT_REVISION", "SPLITS", "Split", "default_revision", "default_root", "load", "reliable_tags", "resolve", "tag_info", "unpack_flags"]
-__version__ = "0.2.0"
+__version__ = "0.3.0"

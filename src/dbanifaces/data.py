@@ -18,6 +18,7 @@ import numpy as np
 
 SPLITS = ("train", "val", "test")
 IMAGE_FIELDS = ("image", "hull", "parse", "mouth_fill")
+DERIVED_FIELDS = ("fourier_code", "fourier_presence", "palette_ext", "palette_ext_valid", "layout", "sketch")  # under derived/{split}/ (v1.1.0+; dbanifaces.layout)
 
 
 class Split:
@@ -25,8 +26,7 @@ class Split:
         if split not in SPLITS:
             raise ValueError(f"split must be one of {SPLITS}")
         self.root, self.split, self.fields = Path(root), split, tuple(fields)
-        d = self.root / split
-        self.arrays = {f: np.load(d / f"{f}.npy", mmap_mode="r") for f in self.fields}
+        self.arrays = {f: np.load(field_path(self.root, split, f), mmap_mode="r") for f in self.fields}
         n = {len(a) for a in self.arrays.values()}
         if len(n) != 1:
             raise ValueError(f"fields have different lengths: {n}")
@@ -73,7 +73,7 @@ class Split:
 
 
 DEFAULT_REPO = "nikhilr01/danbooru-face-crops-128-npy"
-DEFAULT_REVISION = "v1.0.0"  # the dataset release this package version was tested against (a tag on the Hub repo)
+DEFAULT_REVISION = "v1.1.0"  # the dataset release this package version was tested against (a tag on the Hub repo)
 
 
 def default_root(root=None):
@@ -86,16 +86,21 @@ def default_revision(revision=None):
     return revision if revision is not None else os.environ.get("DBANIFACES_REVISION") or DEFAULT_REVISION
 
 
-def resolve(root=None, split: str | None = None, fields=(), revision=None) -> Path:
+def field_path(root, split: str, field: str) -> Path:
+    """Where a field's file sits in the release: {split}/{field}.npy, or derived/{split}/{field}.npy for DERIVED_FIELDS."""
+    return Path(root) / ("derived" if field in DERIVED_FIELDS else "") / split / f"{field}.npy"
+
+
+def resolve(root=None, split: str | None = None, fields=(), revision=None, extra=()) -> Path:
     """A local directory is used as is. Otherwise `root` is a Hugging Face dataset repo id ("user/name"): the files needed for `split` and `fields` (plus tags.json) are downloaded
-    into the Hub cache and the snapshot directory is returned. Needs `huggingface_hub`; the arrays are memory-mapped from the cache. `root=None`: see `default_root`."""
+    into the Hub cache (with any `extra` paths) and the snapshot directory is returned. Needs `huggingface_hub`; the arrays are memory-mapped from the cache. `root=None`: see `default_root`."""
     root = default_root(root)
     if Path(root).is_dir():
         return Path(root)
     if str(root).count("/") != 1 or str(root).startswith((".", "/")):
         raise FileNotFoundError(f"{root} is neither a directory nor a Hugging Face repo id")
     from huggingface_hub import snapshot_download
-    patterns = ["tags.json"] + ([f"{split}/{f}.npy" for f in fields] if split else [])
+    patterns = ["tags.json", *extra] + ([field_path("", split, f).as_posix() for f in fields] if split else [])
     return Path(snapshot_download(str(root), repo_type="dataset", revision=default_revision(revision), allow_patterns=patterns))
 
 
