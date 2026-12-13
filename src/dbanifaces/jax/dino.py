@@ -39,10 +39,11 @@ def forward(p, m, u8):
 
 
 class DinoV2:
-    """`features(images)`: uint8 NHWC (numpy or jax array) -> (B, 1024) float32 numpy CLS features. Batches are padded to a fixed size so JIT compiles once."""
+    """`features(images)`: uint8 NHWC (numpy or jax array) -> (B, 1024) float32 numpy CLS features. Batches are padded to a fixed size so JIT compiles once.
+    `base`: the original facebook/dinov2-large weights instead of the metric's fine-tune (see `dbanifaces.weights`)."""
 
-    def __init__(self, size: int = 128, batch: int = 128):
-        self.p = {k: jnp.asarray(v) for k, v in W.load_params().items()}
+    def __init__(self, size: int = 128, batch: int = 128, base: bool = False):
+        self.p = {k: jnp.asarray(v) for k, v in W.load_params(base).items()}
         self.m, self.batch = jnp.asarray(W.bicubic_matrix(size, W.SIZE)), batch
         self._f = jax.jit(forward)
 

@@ -3,6 +3,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
+from dbanifaces import weights as W
 from dbanifaces.jax.dino import DinoV2
 from dbanifaces.metrics import Evaluator as _Evaluator
 from dbanifaces.metrics import Reference
@@ -25,7 +26,9 @@ def max_cosine(query, bank, chunk: int = 4096) -> np.ndarray:
 
 
 class Evaluator(_Evaluator):
-    """`Evaluator(Reference.load())`."""
+    """`Evaluator(Reference.load())`. `base`: score with the original DINOv2-L weights, against a reference built with them."""
 
-    def __init__(self, reference: Reference | None = None, size: int = 128, batch: int = 128):
-        super().__init__(DinoV2(size, batch).features, reference or Reference.load(), max_cosine)
+    def __init__(self, reference: Reference | None = None, size: int = 128, batch: int = 128, base: bool = False):
+        reference = reference or Reference.load()
+        W.check_reference(reference.meta, base)
+        super().__init__(DinoV2(size, batch, base).features, reference, max_cosine)

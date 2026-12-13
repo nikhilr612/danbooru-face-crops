@@ -2,6 +2,7 @@
 import numpy as np
 import torch
 
+from dbanifaces import weights as W
 from dbanifaces.metrics import Evaluator as _Evaluator
 from dbanifaces.metrics import Reference
 from dbanifaces.torch.dino import DinoV2
@@ -16,7 +17,9 @@ def max_cosine(query, bank, chunk: int = 4096, device=None) -> np.ndarray:
 
 
 class Evaluator(_Evaluator):
-    """`Evaluator(Reference.load())`; `device` for the network (default cuda if available)."""
+    """`Evaluator(Reference.load())`; `device` for the network (default cuda if available). `base`: score with the original DINOv2-L weights, against a reference built with them."""
 
-    def __init__(self, reference: Reference | None = None, device=None, size: int = 128, batch: int = 128):
-        super().__init__(DinoV2(device, size, batch).features, reference or Reference.load(), lambda q, b: max_cosine(q, b, device=device))
+    def __init__(self, reference: Reference | None = None, device=None, size: int = 128, batch: int = 128, base: bool = False):
+        reference = reference or Reference.load()
+        W.check_reference(reference.meta, base)
+        super().__init__(DinoV2(device, size, batch, base).features, reference, lambda q, b: max_cosine(q, b, device=device))

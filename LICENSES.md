@@ -53,3 +53,7 @@ The owner chose to skip the live Danbooru re-check for now. The release conditio
 ## Update 2026-11-15 (package)
 
 The `dbanifaces` package (loaders, metrics, palette extractor) is MIT. Its metrics use DINOv2-L weights downloaded from the Hub at run time (pinned revision, SHA-256 checked). Palette adherence on generated images can use AnimeSeg through the optional `seg` extra; it is not installed or imported otherwise, and the licence position for AnimeSeg is unchanged (none stated).
+
+## Update 2026-12-13 (package 0.4.0, dataset v1.2.0)
+
+The metrics now use a fine-tune of facebook/dinov2-large (Apache-2.0, modified: all weights trained), shipped in the dataset release as `metric/dinov2l_ft_r6.safetensors` under Apache-2.0 with the notice there, and fetched at run time (pinned release, SHA-256 checked). The original weights are fetched from the Hub only for `base=True`.

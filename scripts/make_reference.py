@@ -47,7 +47,7 @@ def main():
         if cache:
             cache.parent.mkdir(parents=True, exist_ok=True)
             np.save(cache, feats[split].astype(np.float16))
-    meta = {"model": W.REPO, "revision": W.REVISION, "sha256": W.SHA256, "backend": a.backend, "package": f"dbanifaces {dbanifaces.__version__}",
+    meta = {"model": f"{W.REPO} fine-tuned ({W.FT_FILE})", "revision": W.REVISION, "base_sha256": W.SHA256, "weights": W.FT_FILE, "sha256": W.FT_SHA256, "backend": a.backend, "package": f"dbanifaces {dbanifaces.__version__}",
             "dataset": json.loads((Path(a.release) / "manifest.json").read_text()).get("version", "unknown")}
     ref = Reference.build(feats["train"], feats["val"], meta, search=max_cosine)
     ref.save(a.release, feats)

@@ -73,7 +73,7 @@ class Split:
 
 
 DEFAULT_REPO = "nikhilr01/danbooru-face-crops-128-npy"
-DEFAULT_REVISION = "v1.1.0"  # the dataset release this package version was tested against (a tag on the Hub repo)
+DEFAULT_REVISION = "v1.2.0"  # the dataset release this package version was tested against (a tag on the Hub repo)
 
 
 def default_root(root=None):

@@ -1,6 +1,9 @@
 """The one DINOv2 ViT-L/14 weight set both backends use, and the resize that feeds it. Needs numpy (and huggingface_hub + safetensors to read the weights).
 
-Weights are the Hub copy of facebook/dinov2-large (Apache-2.0), pinned by revision and checked against a SHA-256, so torch and JAX score with the same numbers.
+The metric weights are a fine-tune of facebook/dinov2-large (Apache-2.0) that ignores changes a viewer cannot see (pixel noise up to 3/255, JPEG q90) and sees hue
+rotations, while keeping its response to blur, downscaling and visible compression. They are stored in the dataset release (FT_FILE, fetched at the pinned release
+like the reference they were calibrated with) in the layout `load_params` returns, and checked against FT_SHA256, so torch and JAX score with the same numbers.
+`load_params(base=True)` gives the original facebook/dinov2-large weights (pinned by revision and SHA-256), the extractor of dbanifaces <= 0.3.0.
 Resizing is a fixed separable bicubic matrix (the kernel torch uses: a = -0.75, half-pixel centres, edge-clamped taps), applied as a matrix product in either backend.
 """
 import hashlib
@@ -11,6 +14,7 @@ import numpy as np
 
 REPO, REVISION = "facebook/dinov2-large", "47b73eefe95e8d44ec3623f8890bd894b6ea2d6c"
 SHA256 = "399fba97a95f22c36834418bc69373364a99af3a1153da1c0fb31db567c92e23"
+FT_FILE, FT_SHA256 = "metric/dinov2l_ft_r6.safetensors", "ace97fb387609635a4dbf0234d2f9da05362ecbc8da35305161b487f24e9ce54"
 DIM, DEPTH, HEADS, PATCH, GRID0, SIZE = 1024, 24, 16, 14, 37, 224  # width, layers, heads, patch, native position grid, input side
 EPS = 1e-6
 MEAN = np.array([0.485, 0.456, 0.406], np.float32)
@@ -32,24 +36,38 @@ def bicubic_matrix(n_in: int, n_out: int, a: float = -0.75) -> np.ndarray:
     return m.astype(np.float32)
 
 
-def _path() -> Path:
-    from huggingface_hub import hf_hub_download
-
-    p = Path(os.environ.get("DBANIFACES_DINOV2") or hf_hub_download(REPO, "model.safetensors", revision=REVISION))
+def _checked(p: Path, sha: str) -> Path:
     h = hashlib.sha256()
     with open(p, "rb") as f:
         while chunk := f.read(1 << 24):
             h.update(chunk)
-    if h.hexdigest() != SHA256:
-        raise ValueError(f"{p} is not the pinned DINOv2-L weights (sha256 {h.hexdigest()})")
+    if h.hexdigest() != sha:
+        raise ValueError(f"{p} is not the pinned DINOv2-L weights (sha256 {h.hexdigest()}, expected {sha})")
     return p
 
 
-def load_params() -> dict:
-    """float32 numpy arrays: embeddings (position embedding already resized from 37x37 to 16x16 at 224 px) and per-layer weights stacked on axis 0, (out, in) layout."""
+def _path(base: bool = False) -> Path:
+    """The weights file: DBANIFACES_DINOV2 (fine-tuned) or DBANIFACES_DINOV2_BASE (original) if set, else the release (`dbanifaces.default_root` at `default_revision`) or the Hub."""
+    if base:
+        from huggingface_hub import hf_hub_download
+
+        return _checked(Path(os.environ.get("DBANIFACES_DINOV2_BASE") or hf_hub_download(REPO, "model.safetensors", revision=REVISION)), SHA256)
+    if os.environ.get("DBANIFACES_DINOV2"):
+        return _checked(Path(os.environ["DBANIFACES_DINOV2"]), FT_SHA256)
+    from dbanifaces.data import default_root
+    from dbanifaces.metrics.reference import _fetch
+
+    return _checked(_fetch(default_root(), [FT_FILE]) / FT_FILE, FT_SHA256)
+
+
+def load_params(base: bool = False) -> dict:
+    """float32 numpy arrays: embeddings (position embedding at the 16x16 grid of 224 px) and per-layer weights stacked on axis 0, (out, in) layout.
+    `base`: the original facebook/dinov2-large weights, with the position embedding resized from 37x37 to 16x16 (the fine-tune started from exactly these)."""
     from safetensors.numpy import load_file
 
-    w = load_file(str(_path()))
+    if not base:
+        return {k: v.astype(np.float32) for k, v in load_file(str(_path())).items()}
+    w = load_file(str(_path(base=True)))
     pos = w["embeddings.position_embeddings"][0]
     g = SIZE // PATCH
     m = bicubic_matrix(GRID0, g)
@@ -67,6 +85,14 @@ def load_params() -> dict:
         "ls1": stack("layer_scale1.lambda1"), "ls2": stack("layer_scale2.lambda1"),
         "fc1_w": stack("mlp.fc1.weight"), "fc1_b": stack("mlp.fc1.bias"), "fc2_w": stack("mlp.fc2.weight"), "fc2_b": stack("mlp.fc2.bias"),
     }
+
+
+def check_reference(meta: dict, base: bool = False) -> None:
+    """Raise if a reference was computed with other weights than the extractor that will be scored against it (e.g. dbanifaces >= 0.4 with a v1.1.0 reference)."""
+    want = SHA256 if base else FT_SHA256
+    if meta.get("sha256") != want:
+        raise ValueError(f"the reference was computed with DINOv2 weights sha256 {meta.get('sha256')}, but this extractor uses {want}: pair the package version with the "
+                         f"dataset release it pins (dbanifaces.DEFAULT_REVISION), or pass base=True for a reference of dbanifaces <= 0.3.0")
 
 
 def to_uint8(x) -> np.ndarray:

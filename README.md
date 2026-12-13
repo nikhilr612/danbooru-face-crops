@@ -34,7 +34,7 @@ ds.subset(10_000)          # nested stratified quick-eval subset (every prefix o
 dbanifaces.reliable_tags(("high",))    # tag columns with AUC >= 0.97
 ```
 
-Without `root`, the `DBANIFACES_ROOT` environment variable is used if set (a local copy or a repo id), else the official release `dbanifaces.DEFAULT_REPO`. Given a Hub repo id, only the files for the split and fields you ask for are downloaded, then memory-mapped from the cache. The Hub release is read at a pinned tag (`dbanifaces.DEFAULT_REVISION`, currently `v1.1.0`, the release this package version was tested against), so a rerun never silently sees different data; pass `revision="main"` (or set `DBANIFACES_REVISION`) to follow the latest, or a tag or commit hash to pin another. Fields: `image`, `hull`, `parse`, `mouth_fill`, `landmarks`, `palette`, `palette_valid`, `tags`, `crop_box`, `group`, `bg_score`, `flags`, `post_id`, `rating`, `score`, `fav_count`, `created_year`, `popularity_pct`; strings and ragged data are in `meta.parquet` per split. `tags.json` gives tag names (columns are ordered by reliability), groups, AUC / precision / recall, tier and which tags are positive-only.
+Without `root`, the `DBANIFACES_ROOT` environment variable is used if set (a local copy or a repo id), else the official release `dbanifaces.DEFAULT_REPO`. Given a Hub repo id, only the files for the split and fields you ask for are downloaded, then memory-mapped from the cache. The Hub release is read at a pinned tag (`dbanifaces.DEFAULT_REVISION`, currently `v1.2.0`, the release this package version was tested against), so a rerun never silently sees different data; pass `revision="main"` (or set `DBANIFACES_REVISION`) to follow the latest, or a tag or commit hash to pin another. Fields: `image`, `hull`, `parse`, `mouth_fill`, `landmarks`, `palette`, `palette_valid`, `tags`, `crop_box`, `group`, `bg_score`, `flags`, `post_id`, `rating`, `score`, `fav_count`, `created_year`, `popularity_pct`; strings and ragged data are in `meta.parquet` per split. `tags.json` gives tag names (columns are ordered by reliability), groups, AUC / precision / recall, tier and which tags are positive-only.
 
 **PyTorch** (`dbanifaces.torch`): a `Dataset` that reads whole batches with one sorted index, and a `DataLoader` helper.
 
@@ -95,7 +95,35 @@ ev.compute()    # {"n": ..., "fd_dinov2": ..., "kid_dinov2": ..., "kid_dinov2_st
 ev.reset()
 ```
 
-Both backends load the same pinned safetensors (HF `facebook/dinov2-large`, Apache-2.0, revision and SHA-256 checked) and resize with the same fixed bicubic matrix, so they give the same features: JAX versus PyTorch agree to 5e-6 relative on the CLS vector, and both agree with the HF `transformers` model run in float64 to about 1e-4 (`tests/test_dino.py`). The `Evaluator` computes the metrics themselves in numpy float64 from the features, so there is no backend difference beyond the features. `dbanifaces.metrics` also takes features from any extractor: `Evaluator(featurize, Reference.load())`.
+Both backends load the same pinned safetensors and resize with the same fixed bicubic matrix, so they give the same features: JAX versus PyTorch agree to 1e-4 relative on the CLS vector or better (`tests/test_dino.py`). The `Evaluator` computes the metrics themselves in numpy float64 from the features, so there is no backend difference beyond the features. `dbanifaces.metrics` also takes features from any extractor: `Evaluator(featurize, Reference.load())`.
+
+### The extractor (0.4.0)
+
+The metrics run on a fine-tune of `facebook/dinov2-large` (Apache-2.0), `metric/dinov2l_ft_r6.safetensors` in the dataset release, fetched at the pinned release and SHA-256 checked. The original model reacts strongly to changes a viewer cannot see, and barely to some a viewer sees at once. Pixel noise of 1/255 moves its FD about as much as a visible blur, JPEG q90 more than a 64 px downscale, and a 10 degree hue rotation hardly at all. The fine-tune was trained on train rows 10,000 to 59,999 (val and test unused) for four things:
+- stay close to the original's features on clean images;
+- ignore invisible noise, slight JPEG and 1 to 4 px edge-replicated shifts;
+- move under hue rotations;
+- keep its response to blur, downscaling and visible compression.
+
+FD of 2,000 validation images against the same images clean:
+
+| change | visible? | original | fine-tune |
+|---|---|---|---|
+| a different draw of real images (reference point) | — | 76.0 | 64.8 |
+| pixel noise 1 / 2 / 3 per 255 | no | 28.1 / 96.7 / 165.1 | 2.4 / 3.6 / 5.7 |
+| JPEG q90 | no | 103.8 | 5.8 |
+| shift 1 px, edge replicated | no | 7.3 | 3.3 |
+| Gaussian blur 1 px | yes | 22.7 | 28.8 |
+| 64 px and back | yes | 95.0 | 117.5 |
+| JPEG q30 | yes | 182.8 | 184.1 |
+| hue +10 / +20 / +45 degrees | yes | 0.8 / 2.6 / 11.0 | 101.1 / 563.9 / 1487 |
+
+Known limits:
+- Two kinds of change the fine-tune never trained on still score at 0.7 to 0.9 times the original. The grain of a generator's output scores about 0.7 of a 1 px blur, per image. WebP q80 scores 46.
+- Hue sensitivity is about three times the target, which was a 10 degree rotation scoring like a 1 px blur.
+- Borders and wrapped seams (a 1 px grey frame, a wrapped 1 px shift) stay strongly visible, at 200 to 300.
+
+Scores are therefore not comparable with dbanifaces 0.3.0 (dataset v1.1.0). The `Evaluator` refuses a reference computed with other weights. `DinoV2(base=True)` and `Evaluator(reference, base=True)` give the original model, which, with `revision="v1.1.0"`, reproduces 0.3.0 scores. Against the original in float64 HF `transformers`, both backends agree to about 1e-4 with `base=True`.
 
 JAX note: by default JAX reserves most of the GPU's memory; set `XLA_PYTHON_CLIENT_PREALLOCATE=false` if the training run shares the card.
 
@@ -108,56 +136,60 @@ headline = log10(1 + max(0, FD - floor(N))) + u / tau
 u        = max(0, memorised_frac - (0.01 + 3 SE)) / 0.99          SE = sqrt(0.01 * 0.99 / N)
 ```
 
-`floor(N)` is the FD of real held-out images at the same N, measured at N = 1k, 2k, 5k, 10k, 20k and interpolated in log-log between them (9.0 at 10k and 4.8 at 20k for the default train reference), so a perfect generator scores about 0 at any N: 0 to 0.11 on real test images at N from 1k to 30k, against 0.69 for a barely visible blur. The floor is measured on real images that are neither in the reference nor from the test split (the validation rows for the train reference), so the test split was not used to fit anything. `u` is the share of samples copied beyond the calibrated 1% and its sampling noise. The penalty is additive because copying leaves FD at its floor, so a product would stay 0. `tau = 0.279` is solved so that a generator that copies the training set and one that outputs Gaussian noise score the same ("equally worthless"; uniform and pink noise give FD within 2% of Gaussian, so the choice hardly matters). Floors and tau are stored in the reference (`Reference.headline_params`, `scripts/make_headline.py`).
+`floor(N)` is the FD of real held-out images at the same N, measured at N = 1k, 2k, 5k, 10k, 20k and interpolated in log-log between them (7.9 at 10k and 4.2 at 20k for the default train reference), so a perfect generator scores about 0 at any N: 0 to 0.05 on real test images at N from 1k to 30k, against 0.81 for a barely visible blur. The floor is measured on real images that are neither in the reference nor from the test split (the validation rows for the train reference), so the test split was not used to fit anything. `u` is the share of samples copied beyond the calibrated 1% and its sampling noise. The penalty is additive because copying leaves FD at its floor, so a product would stay 0. `tau = 0.281` is solved so that a generator that copies the training set and one that outputs Gaussian noise score the same ("equally worthless"; uniform and pink noise give FD within 2% of Gaussian, so the choice hardly matters). Floors and tau are stored in the reference (`Reference.headline_params`, `scripts/make_headline.py`).
 
-**Selecting versus reporting.** The default reference is built from the train split, so a model is being pushed toward train statistics. To keep a held-out number for the end, build the evaluator on the validation or test split's statistics: `Evaluator(Reference.load(split="val"))`. Select checkpoints and hyperparameters against `"val"`, and report the final model once against `"test"`; neither was seen in training or in fitting the floors. (The memorisation bank and threshold are always the train split's; FD, KID, density and coverage use the chosen split's first 10,000 rows. A val or test reference has a higher floor than the train one, 11.5 against 9.0 at 10k, because 30k reference images estimate the statistics less well than 150k. The headline accounts for it.) Do not tune against the test reference.
+**Selecting versus reporting.** The default reference is built from the train split, so a model is being pushed toward train statistics. To keep a held-out number for the end, build the evaluator on the validation or test split's statistics: `Evaluator(Reference.load(split="val"))`. Select checkpoints and hyperparameters against `"val"`, and report the final model once against `"test"`; neither was seen in training or in fitting the floors. (The memorisation bank and threshold are always the train split's; FD, KID, density and coverage use the chosen split's first 10,000 rows. A val or test reference has a higher floor than the train one, 9.7 against 7.9 at 10k, because 30k reference images estimate the statistics less well than 150k. The headline accounts for it.) Do not tune against the test reference.
 
 | 2,000 test images, | `fd_dinov2` | `memorised_frac` | `headline` |
 |---|---|---|---|
-| real | 41.7 | 0.009 | 0.00 |
-| 5% train copies mixed in | 41.7 | 0.059 | 0.16 |
-| 20% train copies mixed in | 41.2 | 0.208 | 0.70 |
-| all train copies | 41.7 | 1.000 | 3.56 |
-| blur sigma 0.5 / 1 / 2 | 45.6 / 54.9 / 215 | 0.007 / 0.006 / 0.000 | 0.69 / 1.15 / 2.24 |
-| flipped upside down | 665 | 0.000 | 2.80 |
-| Gaussian noise | 3,776 | 0.000 | 3.57 |
+| real | 35.9 | 0.007 | 0.00 |
+| pixel noise 2/255 (invisible) | 37.7 | 0.007 | 0.44 |
+| JPEG q90 (invisible) | 36.1 | 0.008 | 0.07 |
+| 5% train copies mixed in | 35.8 | 0.057 | 0.14 |
+| 20% train copies mixed in | 35.3 | 0.205 | 0.68 |
+| all train copies | 35.2 | 1.000 | 3.53 |
+| blur sigma 0.5 / 1 / 2 | 41.4 / 57.0 / 241 | 0.006 / 0.004 / 0.000 | 0.81 / 1.34 / 2.31 |
+| JPEG q50 | 79.8 | 0.002 | 1.65 |
+| hue rotated +10 degrees | 148 | 0.008 | 2.05 |
+| flipped upside down | 631 | 0.000 | 2.78 |
+| Gaussian noise | 3,527 | 0.000 | 3.54 |
 
 It is a convention, not a measurement: `tau` encodes "copying is as bad as noise", and 20% copies scores like a mild blur. Read `memorised_frac` next to it. Compare headline values only at the same N, and use it to select models rather than as a training loss (it is built on DINOv2 features and will eventually be gamed). It has not been checked against human ratings.
 
 ### Reading the numbers
 
-Measured on the **test** split (not used to build the reference), JAX backend, `scripts/floors.py`. The first rows of a split are a stratified sample, so `test[:N]` is the N-image real set.
+Measured on the **test** split (not used to build the reference), PyTorch backend, `scripts/floors.py`. The first rows of a split are a stratified sample, so `test[:N]` is the N-image real set.
 
 Real images against the train reference, by sample size. Every metric except KID depends on N, so only compare scores at the same N:
 
 | N | `fd_dinov2` | `kid_dinov2` | `density` | `coverage` | `memorised_frac` |
 |---|---|---|---|---|---|
-| 1,000 | 82.5 | -0.001 | 1.00 | 0.38 | 0.009 |
-| 2,000 | 41.7 | -0.001 | 0.98 | 0.59 | 0.010 |
-| 5,000 | 17.5 | 0.000 | 0.99 | 0.87 | 0.010 |
-| 10,000 | 9.1 | 0.001 | 0.97 | 0.97 | 0.010 |
+| 1,000 | 71.1 | -0.001 | 1.00 | 0.39 | 0.008 |
+| 2,000 | 35.9 | -0.001 | 0.97 | 0.59 | 0.007 |
+| 5,000 | 15.1 | 0.000 | 0.99 | 0.88 | 0.010 |
+| 10,000 | 7.9 | 0.001 | 0.98 | 0.97 | 0.010 |
 
-The real-data floor is what a perfect generator would score. KID has no floor to subtract (0 +- 0.004 over subsets); `memorised_frac` sits at its 1% calibration (the memorisation threshold, cosine 0.9375, was set on validation and holds on test).
+The real-data floor is what a perfect generator would score. KID has no floor to subtract (0 +- 0.004 over subsets); `memorised_frac` sits at its 1% calibration (the memorisation threshold, cosine 0.9427, was set on validation and holds on test).
 
-Known problems applied to 2,000 test images (the real floor at N = 2,000 is FD 41.7, KID 0.000, coverage 0.59):
+Known problems applied to 2,000 test images (the real floor at N = 2,000 is FD 35.9, KID 0.000, coverage 0.59):
 
 | problem | `fd_dinov2` | `kid_dinov2` | `density` | `coverage` | `memorised_frac` |
 |---|---|---|---|---|---|
-| Gaussian blur, sigma 0.5 px | 45.6 | 0.043 | 0.96 | 0.58 | 0.008 |
-| blur, sigma 1 | 54.9 | 0.125 | 0.73 | 0.48 | 0.006 |
-| blur, sigma 2 | 215 | 1.50 | 0.25 | 0.15 | 0.000 |
-| 20% of images turned grey | 42.9 | 0.005 | 0.92 | 0.57 | 0.009 |
-| flipped upside down | 665 | 4.74 | 0.07 | 0.01 | 0.000 |
-| train images instead of generated | 41.7 | -0.004 | 1.08 | 0.70 | 1.000 |
-| 20% train images mixed in | 41.2 | -0.002 | 1.03 | 0.63 | 0.209 |
+| Gaussian blur, sigma 0.5 px | 41.4 | 0.057 | 0.84 | 0.54 | 0.006 |
+| blur, sigma 1 | 57.0 | 0.211 | 0.67 | 0.46 | 0.004 |
+| blur, sigma 2 | 241 | 1.94 | 0.08 | 0.06 | 0.000 |
+| 20% of images turned grey | 36.7 | 0.003 | 0.94 | 0.58 | 0.006 |
+| flipped upside down | 631 | 4.83 | 0.10 | 0.01 | 0.000 |
+| train images instead of generated | 35.2 | -0.003 | 1.14 | 0.72 | 1.000 |
+| 20% train images mixed in | 35.3 | -0.002 | 1.04 | 0.64 | 0.205 |
 
-(The brightest-half selection of 1,000 images, a mode drop: FD 96.8 against the N = 1,000 floor of 82.5, KID 0.097.) At this N, mild blur moves FD by about 4 but KID by ten times its noise, so **read KID at small N**; a 20% grey contamination is close to invisible to all of them, and copying is visible only to `memorised_frac` (FD, KID and coverage do not move, as expected).
+(The brightest-half selection of 1,000 images, a mode drop: FD 85.7 against the N = 1,000 floor of 71.1, KID 0.097.) At this N, mild blur moves FD by about 5 but KID by eight times its noise, so **read KID at small N**; a 20% grey contamination is close to invisible to all of them, and copying is visible only to `memorised_frac` (FD, KID and coverage do not move, as expected).
 
 Palette adherence: a real image scores 4.6 / 5.1 / 7.7 / 1.9 dE (skin / hair / eyes / background) against its own palette, the floor (`dbanifaces.palette.FLOOR`), and 11.0 / 24.1 / 16.0 / 15.6 against another image's palette, chance (`dbanifaces.palette.CHANCE`). Each region's own score is below 0.7x of its shuffled score on 300 validation images (`tests/test_palette.py`).
 
 Cached features: `reference/dinov2l_{train,val,test}.npy` in the npy release hold the CLS features of every row (float16, row for row the same as the split's arrays; `Reference.features(split)`), so floors and your own analyses need no GPU.
 
-Tests (`pytest`; set `DBANIFACES_ROOT` to a local npy release or its Hub repo id for the data tests): loaders (core, torch with workers, Grain with workers), JAX versus PyTorch versus `transformers` DINOv2, the metric formulas (FD against the `sqrtm` formula, KID, density/coverage, memorisation), palette extraction and adherence, and the two backends' Evaluators against each other.
+Tests (`pytest`; set `DBANIFACES_ROOT` to a local npy release or its Hub repo id for the data tests): loaders (core, torch with workers, Grain with workers), JAX versus PyTorch versus `transformers` DINOv2 (original weights), both backends' fine-tuned features against the release's cached features, the metric formulas (FD against the `sqrtm` formula, KID, density/coverage, memorisation), palette extraction and adherence, and the two backends' Evaluators against each other.
 
 ## Build scripts (`build/`)
 

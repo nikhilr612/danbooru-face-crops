@@ -28,7 +28,7 @@ def rel(a, b):
 
 
 def test_matches_transformers_float64(images):
-    """Both backends against the HF model run in float64 (HF float32 on a GPU is itself about 4e-3 off that reference; ours are about 1e-4)."""
+    """The original weights (base=True), both backends, against the HF model run in float64 (HF float32 on a GPU is itself about 4e-3 off that reference; ours are about 1e-4)."""
     torch = pytest.importorskip("torch")
     tr = pytest.importorskip("transformers")
     pytest.importorskip("jax")
@@ -41,7 +41,7 @@ def test_matches_transformers_float64(images):
     x = (x - torch.tensor(W.MEAN, dtype=torch.float64).view(1, 3, 1, 1)) / torch.tensor(W.STD, dtype=torch.float64).view(1, 3, 1, 1)
     with torch.no_grad():
         ref = ref_model(pixel_values=x).pooler_output.numpy()
-    for name, feats in (("torch", T().features(images)), ("jax", J().features(images))):
+    for name, feats in (("torch", T(base=True).features(images)), ("jax", J(base=True).features(images))):
         assert feats.shape == (48, 1024)
         assert rel(feats, ref).max() < 5e-4, (name, rel(feats, ref).max())
 
@@ -55,3 +55,20 @@ def test_jax_matches_torch(images):
     a, b = J().features(images), T().features(images)
     assert rel(a, b).max() < 1e-4, rel(a, b).max()
     assert J(batch=32).features(images[:5]).shape == (5, 1024)
+
+
+def test_finetune_matches_reference(images, root):
+    """The metric's fine-tuned weights reproduce the release's cached features (float16) in both backends, and the reference records those weights."""
+    pytest.importorskip("jax")
+    pytest.importorskip("torch")
+    from dbanifaces.jax.dino import DinoV2 as J
+    from dbanifaces.metrics import Reference
+    from dbanifaces.torch.dino import DinoV2 as T
+
+    ref = Reference.load(root)
+    W.check_reference(ref.meta)
+    stored = np.asarray(ref.features("val")[:48], np.float32)
+    for name, feats in (("torch", T().features(images)), ("jax", J().features(images))):
+        assert rel(feats, stored).max() < 2e-3, (name, rel(feats, stored).max())
+    with pytest.raises(ValueError):
+        W.check_reference(ref.meta, base=True)

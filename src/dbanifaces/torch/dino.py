@@ -7,11 +7,12 @@ from dbanifaces import weights as W
 
 
 class DinoV2:
-    """`features(images)`: uint8 NHWC array or tensor (any size the resize matrix is built for, 128 px by default) -> (B, 1024) float32 numpy CLS features."""
+    """`features(images)`: uint8 NHWC array or tensor (any size the resize matrix is built for, 128 px by default) -> (B, 1024) float32 numpy CLS features.
+    `base`: the original facebook/dinov2-large weights instead of the metric's fine-tune (see `dbanifaces.weights`)."""
 
-    def __init__(self, device=None, size: int = 128, batch: int = 128):
+    def __init__(self, device=None, size: int = 128, batch: int = 128, base: bool = False):
         self.device = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
-        self.p = {k: torch.from_numpy(v).to(self.device) for k, v in W.load_params().items()}
+        self.p = {k: torch.from_numpy(v).to(self.device) for k, v in W.load_params(base).items()}
         self.batch = batch
         self.m = torch.from_numpy(W.bicubic_matrix(size, W.SIZE)).to(self.device)
         self.mean, self.std = (torch.from_numpy(a).to(self.device).view(1, 3, 1, 1) for a in (W.MEAN, W.STD))
